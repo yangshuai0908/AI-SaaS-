@@ -23,7 +23,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="min-h-screen bg-ink-50 lg:flex">
-    <div class="hidden lg:block">
+    <div class="hidden lg:sticky lg:top-0 lg:block lg:h-screen lg:shrink-0 lg:self-start">
       <AppSidebar />
     </div>
     <a-drawer
