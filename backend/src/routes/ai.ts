@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import axios from 'axios'
 import { Router } from 'express'
-import { config } from '../config/index.js'
+import rateLimit from 'express-rate-limit'
 import { streamDeepSeek } from '../services/deepseek.js'
+import { getEffectiveCredentials } from '../services/userCredentials.js'
 import {
   buildExecution,
   createInitialSteps,
@@ -11,36 +12,48 @@ import {
   startStep,
 } from '../services/workflowRuntime.js'
 import { createExecution, updateExecution } from '../storage/executionStore.js'
-import { getWorkflow, PRESET_WORKFLOW_ID } from '../storage/workflowStore.js'
+import { ensureDefaultWorkflow } from '../storage/workflowStore.js'
 import { ApiError } from '../types/api.js'
 import type { ExecutionStep } from '../types/domain.js'
 import { asyncRoute } from '../utils/asyncRoute.js'
+import { currentUserId } from '../utils/authContext.js'
 import { sendOk } from '../utils/response.js'
 import { deepseekStatus } from '../utils/serviceStatus.js'
 import { parseDocumentInput } from '../utils/validation.js'
 
 const router = Router()
 
-router.get('/status', (_req, res) => {
-  sendOk(res, deepseekStatus())
+const generateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 12,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?.id ?? `ip:${req.ip ?? 'unknown'}`,
+  message: { code: 429, message: '生成请求过于频繁，请稍后重试', data: null },
+})
+
+router.get('/status', (req, res) => {
+  const credentials = getEffectiveCredentials(currentUserId(req))
+  sendOk(res, deepseekStatus(credentials))
 })
 
 router.post(
   '/test',
-  asyncRoute(async (_req, res) => {
-    if (!config.deepseek.apiKey) throw new ApiError(503, 'DeepSeek 未配置 API Key，无法测试')
+  asyncRoute(async (req, res) => {
+    const credentials = getEffectiveCredentials(currentUserId(req))
+    if (!credentials.apiKey) throw new ApiError(503, 'DeepSeek 未配置 API Key，无法测试')
     try {
       const response = await axios.post(
-        `${config.deepseek.baseUrl.replace(/\/$/, '')}/chat/completions`,
+        `${credentials.baseUrl.replace(/\/$/, '')}/chat/completions`,
         {
-          model: config.deepseek.model,
+          model: credentials.model,
           stream: false,
           max_tokens: 32,
           messages: [{ role: 'user', content: '请只回复“连接正常”四个字。' }],
         },
         {
           headers: {
-            Authorization: `Bearer ${config.deepseek.apiKey}`,
+            Authorization: `Bearer ${credentials.apiKey}`,
             'Content-Type': 'application/json',
           },
           timeout: 15_000,
@@ -52,7 +65,7 @@ router.post(
       }
       sendOk(res, {
         connected: true,
-        model: config.deepseek.model,
+        model: credentials.model,
         preview: content.trim().slice(0, 60),
       })
     } catch (error) {
@@ -68,18 +81,19 @@ router.post(
 
 router.post(
   '/generate',
+  generateLimiter,
   asyncRoute(async (req, res) => {
+    const userId = currentUserId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
     const input = parseDocumentInput(body.input)
-    const workflowId = typeof body.workflowId === 'string' && body.workflowId ? body.workflowId : PRESET_WORKFLOW_ID
-    const workflow = await getWorkflow(workflowId)
-    if (!workflow) throw new ApiError(404, '工作流不存在')
+    const credentials = getEffectiveCredentials(userId)
+    const workflow = await ensureDefaultWorkflow(userId)
     if (!workflow.enabled) throw new ApiError(400, '工作流已停用，无法执行')
-    if (!deepseekStatus().configured) throw new ApiError(503, 'DeepSeek 未配置 API Key，无法生成')
+    if (!credentials.apiKey) throw new ApiError(503, 'DeepSeek 未配置 API Key，无法生成')
 
     const steps: ExecutionStep[] = createInitialSteps(workflow)
     const execution = buildExecution(workflow, input, steps, randomUUID())
-    await createExecution(execution)
+    await createExecution(userId, execution)
 
     res.status(200)
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
@@ -112,7 +126,7 @@ router.post(
       writeEvent('step', { stepId: 'step-ai', status: 'running' })
 
       let content = ''
-      for await (const delta of streamDeepSeek(input, controller.signal)) {
+      for await (const delta of streamDeepSeek(input, controller.signal, credentials)) {
         content += delta
         writeEvent('delta', { content: delta })
       }
@@ -126,7 +140,7 @@ router.post(
       writeEvent('step', { stepId: 'step-document', status: 'success' })
       writeEvent('step', { stepId: 'step-confirm', status: 'running' })
 
-      await updateExecution(execution.id, {
+      await updateExecution(userId, execution.id, {
         output: content,
         status: 'awaiting_confirmation',
         steps,
@@ -140,7 +154,7 @@ router.post(
       const message = error instanceof ApiError ? error.message : '生成失败，请稍后重试'
       const stepId = steps.find((step) => step.status === 'running')?.id ?? 'step-ai'
       finishStep(steps, stepId, message)
-      await updateExecution(execution.id, {
+      await updateExecution(userId, execution.id, {
         status: 'failed',
         steps,
         error: message,

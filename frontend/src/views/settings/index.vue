@@ -1,32 +1,43 @@
 <script setup lang="ts">
 import { message } from 'ant-design-vue'
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { testAiConnection, type AiTestResult } from '@/api/ai'
 import { toErrorMessage } from '@/api/request'
 import { testFeishu } from '@/api/feishu'
 import { getSettingsStatus, saveCredentials, type SettingsStatus } from '@/api/settings'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import type { PushResult } from '@/types/domain'
 
+const router = useRouter()
 const appStore = useAppStore()
+const auth = useAuthStore()
 const aiTesting = ref(false)
 const feishuTesting = ref(false)
 const saving = ref(false)
+const changingPassword = ref(false)
 const aiResult = ref<AiTestResult | null>(null)
 const feishuResult = ref<PushResult | null>(null)
 const aiError = ref('')
 const feishuError = ref('')
 const configError = ref('')
+const passwordError = ref('')
 const settings = ref<SettingsStatus | null>(null)
 
 const form = reactive({
-  token: '',
   deepseekApiKey: '',
   deepseekBaseUrl: '',
   deepseekModel: '',
   feishuWebhookUrl: '',
   feishuWebhookSecret: '',
   feishuBotName: '',
+})
+
+const passwordForm = reactive({
+  currentPassword: '',
+  newPassword: '',
+  confirmPassword: '',
 })
 
 onMounted(() => {
@@ -47,7 +58,6 @@ async function refreshAll(): Promise<void> {
 }
 
 function clearForm(): void {
-  form.token = ''
   form.deepseekApiKey = ''
   form.deepseekBaseUrl = ''
   form.deepseekModel = ''
@@ -59,7 +69,6 @@ function clearForm(): void {
 async function submitCredentials(): Promise<void> {
   configError.value = ''
   const payload = {
-    token: form.token || undefined,
     deepseekApiKey: form.deepseekApiKey || undefined,
     deepseekBaseUrl: form.deepseekBaseUrl || undefined,
     deepseekModel: form.deepseekModel || undefined,
@@ -76,12 +85,30 @@ async function submitCredentials(): Promise<void> {
   try {
     await saveCredentials(payload)
     clearForm()
-    message.success('配置已保存到服务端，密钥未回显')
+    message.success('配置已加密保存，仅对当前账号生效')
     await Promise.all([loadSettings(), appStore.refreshStatus()])
   } catch (caught) {
     configError.value = toErrorMessage(caught)
   } finally {
     saving.value = false
+  }
+}
+
+async function submitPassword(): Promise<void> {
+  passwordError.value = ''
+  if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+    passwordError.value = '两次输入的新密码不一致'
+    return
+  }
+  changingPassword.value = true
+  try {
+    await auth.changePassword(passwordForm.currentPassword, passwordForm.newPassword)
+    message.success('密码已修改，请重新登录')
+    await router.replace({ name: 'login' })
+  } catch (caught) {
+    passwordError.value = toErrorMessage(caught)
+  } finally {
+    changingPassword.value = false
   }
 }
 
@@ -119,72 +146,75 @@ async function runFeishuTest(): Promise<void> {
 <template>
   <div class="space-y-5">
     <div>
-      <h2 class="app-page-title">系统设置</h2>
-      <p class="app-muted mt-1">可在这里配置自己的密钥；密钥只写入服务端，不回显、不存入浏览器。</p>
+      <h2 class="app-page-title">账号与设置</h2>
+      <p class="app-muted mt-1">当前登录：{{ auth.user?.email }}。密钥、工作流和执行记录均按账号隔离。</p>
     </div>
 
-    <a-alert
-      v-if="settings && !settings.setup.canConfigure"
-      type="warning"
-      show-icon
-      message="当前不允许在页面中修改密钥"
-      description="公网部署时需先在后端 .env 配置 ADMIN_SETUP_TOKEN，然后才可以在此页面填写管理令牌并保存配置。"
-    />
     <a-alert v-if="configError" type="error" show-icon closable :message="configError" @close="configError = ''" />
 
     <section class="app-card p-5">
-      <div class="flex flex-wrap items-start justify-between gap-3">
+      <h3 class="text-sm font-semibold text-ink-900">账号安全</h3>
+      <p class="app-muted mt-1 text-sm">修改密码后该账号所有会话都会失效，需要用新密码重新登录。</p>
+      <a-alert v-if="passwordError" type="error" show-icon closable class="mt-3" :message="passwordError" @close="passwordError = ''" />
+      <div class="mt-4 grid gap-4 md:grid-cols-3">
         <div>
-          <h3 class="text-base font-semibold text-ink-900">配置我的密钥</h3>
-          <p class="app-muted mt-1">
-            留空表示不修改该项。保存后写入服务端 <code class="rounded bg-ink-50 px-1 py-0.5">.env</code>，立即生效。
-          </p>
+          <label class="mb-1 block text-sm font-medium text-ink-700" for="current-password">当前密码</label>
+          <a-input-password id="current-password" v-model:value="passwordForm.currentPassword" autocomplete="current-password" />
         </div>
-        <a-button :loading="saving" :disabled="!settings?.setup.canConfigure" type="primary" @click="submitCredentials">
-          保存配置
-        </a-button>
-      </div>
-
-      <div class="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <div class="rounded-lg border border-ink-200 p-3 text-sm">
-          <p class="font-medium text-ink-900">DeepSeek 当前状态</p>
-          <p class="app-muted mt-1">API Key：{{ settings?.deepseek.apiKeyMasked || '未配置' }}</p>
-          <p class="app-muted">接口地址：{{ settings?.deepseek.baseUrl ?? '—' }}</p>
-          <p class="app-muted">模型：{{ settings?.deepseek.model ?? '—' }}</p>
+        <div>
+          <label class="mb-1 block text-sm font-medium text-ink-700" for="new-password">新密码</label>
+          <a-input-password id="new-password" v-model:value="passwordForm.newPassword" autocomplete="new-password" placeholder="至少 8 个字符" />
         </div>
-        <div class="rounded-lg border border-ink-200 p-3 text-sm">
-          <p class="font-medium text-ink-900">飞书当前状态</p>
-          <p class="app-muted">Webhook：{{ settings?.feishu.webhookMasked || '未配置' }}</p>
-          <p class="app-muted">签名密钥：{{ settings?.feishu.secretConfigured ? '已配置' : '未配置' }}</p>
-          <p class="app-muted">机器人名称：{{ settings?.feishu.botName ?? '—' }}</p>
+        <div>
+          <label class="mb-1 block text-sm font-medium text-ink-700" for="confirm-password">确认新密码</label>
+          <a-input-password id="confirm-password" v-model:value="passwordForm.confirmPassword" autocomplete="new-password" />
         </div>
       </div>
+      <div class="mt-4">
+        <a-button type="primary" :loading="changingPassword" @click="submitPassword">修改密码</a-button>
+      </div>
+    </section>
 
-      <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div class="space-y-3">
-          <p class="text-sm font-semibold text-ink-900">DeepSeek</p>
-          <a-input-password v-model:value="form.deepseekApiKey" password placeholder="新的 DEEPSEEK_API_KEY（留空不修改）" />
-          <a-input v-model:value="form.deepseekBaseUrl" placeholder="DEEPSEEK_BASE_URL（留空不修改）" />
-          <a-input v-model:value="form.deepseekModel" placeholder="DEEPSEEK_MODEL（留空不修改）" />
+    <section class="app-card p-5">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="text-sm font-semibold text-ink-900">我的密钥</h3>
+          <p class="app-muted mt-1 text-sm">只写入当前账号的数据库记录，经过 AES-256-GCM 加密；其他账号无法读取或使用。</p>
         </div>
-        <div class="space-y-3">
-          <p class="text-sm font-semibold text-ink-900">飞书群机器人</p>
-          <a-input-password v-model:value="form.feishuWebhookUrl" password placeholder="新的 FEISHU_WEBHOOK_URL（留空不修改）" />
-          <a-input-password v-model:value="form.feishuWebhookSecret" password placeholder="FEISHU_WEBHOOK_SECRET（留空不修改）" />
-          <a-input v-model:value="form.feishuBotName" placeholder="FEISHU_BOT_NAME（留空不修改）" />
+        <a-tag color="blue">账号隔离</a-tag>
+      </div>
+
+      <div class="mt-4 grid gap-4 lg:grid-cols-2">
+        <div>
+          <label class="mb-1 block text-sm font-medium text-ink-700">DeepSeek API Key</label>
+          <a-input-password v-model:value="form.deepseekApiKey" placeholder="留空表示不修改" autocomplete="off" />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium text-ink-700">DeepSeek Base URL</label>
+          <a-input v-model:value="form.deepseekBaseUrl" placeholder="https://api.deepseek.com/v1" />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium text-ink-700">DeepSeek 模型</label>
+          <a-input v-model:value="form.deepseekModel" placeholder="deepseek-chat" />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium text-ink-700">飞书机器人名称</label>
+          <a-input v-model:value="form.feishuBotName" placeholder="AI 公文助手" />
+        </div>
+        <div class="lg:col-span-2">
+          <label class="mb-1 block text-sm font-medium text-ink-700">飞书 Webhook</label>
+          <a-input v-model:value="form.feishuWebhookUrl" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+        </div>
+        <div class="lg:col-span-2">
+          <label class="mb-1 block text-sm font-medium text-ink-700">飞书签名密钥（可选）</label>
+          <a-input-password v-model:value="form.feishuWebhookSecret" placeholder="留空表示不修改" autocomplete="off" />
         </div>
       </div>
 
-      <div v-if="settings?.setup.requiresToken && settings.setup.canConfigure" class="mt-4 max-w-md">
-        <a-input-password v-model:value="form.token" password placeholder="管理令牌 ADMIN_SETUP_TOKEN（公网部署时需要）" />
-      </div>
-
-      <div class="mt-4 flex flex-wrap gap-3">
-        <a-button type="primary" :loading="saving" :disabled="!settings?.setup.canConfigure" @click="submitCredentials">
-          保存我的配置
-        </a-button>
-        <a-button :disabled="saving" @click="clearForm">清空表单</a-button>
-        <span class="app-muted self-center">密钥只写入你自己的服务端 .env，不回显、不存浏览器。</span>
+      <div class="mt-4 flex flex-wrap items-center gap-3">
+        <a-button type="primary" :loading="saving" @click="submitCredentials">保存我的密钥</a-button>
+        <a-button @click="clearForm">清空表单</a-button>
+        <span class="app-muted self-center text-sm">接口只返回脱敏尾号和“已配置/未配置”状态，不回显完整密钥。</span>
       </div>
     </section>
 
@@ -203,7 +233,8 @@ async function runFeishuTest(): Promise<void> {
         <div class="mt-4 rounded-lg border border-ink-200 bg-ink-50 p-3 text-sm">
           <p>{{ appStore.services.deepseek.detail }}</p>
           <p class="app-muted mt-1">当前密钥：{{ settings?.deepseek.apiKeyMasked || '未配置' }}</p>
-          <p class="app-muted mt-1">环境变量：DEEPSEEK_API_KEY、DEEPSEEK_BASE_URL、DEEPSEEK_MODEL</p>
+          <p class="app-muted mt-1">接口地址：{{ settings?.deepseek.baseUrl || '默认' }}</p>
+          <p class="app-muted mt-1">模型：{{ settings?.deepseek.model || '未设置' }}</p>
         </div>
 
         <a-alert v-if="aiError" type="error" show-icon class="mt-4" :message="aiError" />
@@ -231,7 +262,7 @@ async function runFeishuTest(): Promise<void> {
         <div class="mt-4 rounded-lg border border-ink-200 bg-ink-50 p-3 text-sm">
           <p>{{ appStore.services.feishu.detail }}</p>
           <p class="app-muted mt-1">当前 Webhook：{{ settings?.feishu.webhookMasked || '未配置' }}</p>
-          <p class="app-muted mt-1">环境变量：FEISHU_WEBHOOK_URL、FEISHU_WEBHOOK_SECRET（可选）、FEISHU_BOT_NAME</p>
+          <p class="app-muted mt-1">机器人名称：{{ settings?.feishu.botName || '未设置' }}</p>
           <p class="app-muted mt-1">Webhook 只绑定其所属群，不支持在前端任意选择群。</p>
         </div>
 
@@ -252,12 +283,12 @@ async function runFeishuTest(): Promise<void> {
     </div>
 
     <section class="app-card p-5">
-      <h3 class="mb-3 text-sm font-semibold text-ink-900">分发说明</h3>
+      <h3 class="mb-3 text-sm font-semibold text-ink-900">使用说明</h3>
       <ol class="list-decimal space-y-2 pl-5 text-sm leading-6 text-ink-700">
-        <li>把项目发给别人时，<strong>不要包含</strong> <code class="rounded bg-ink-50 px-1 py-0.5">backend/.env</code>；对方启动后在本页填写自己的密钥即可。</li>
-        <li>本机访问时可直接在上方配置；如果部署到公网，请先在服务端 <code class="rounded bg-ink-50 px-1 py-0.5">.env</code> 设置 <code class="rounded bg-ink-50 px-1 py-0.5">ADMIN_SETUP_TOKEN</code>，再到本页输入该令牌。</li>
+        <li>每个账号需要注册或登录，注册后可在此页填写自己的 DeepSeek / 飞书凭证。</li>
+        <li>密钥加密保存在服务端 SQLite 数据库的 <code>credentials</code> 表中，不写入浏览器，不返回完整值，也不需要管理令牌。</li>
         <li>DeepSeek 使用兼容 OpenAI Chat Completions 的地址和模型名；飞书填写目标群自定义机器人 Webhook。</li>
-        <li>保存后配置立即生效；如需完全重置，可编辑 <code class="rounded bg-ink-50 px-1 py-0.5">backend/.env</code> 后重启后端。</li>
+        <li>bootstrap 账号可继承初始 <code>backend/.env</code> 中的值；新注册账号必须填写自己的密钥。</li>
         <li>不要把密钥发在聊天、截图或公开仓库里；如已泄露请及时轮换。</li>
       </ol>
     </section>

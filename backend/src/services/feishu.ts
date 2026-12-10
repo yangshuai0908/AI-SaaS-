@@ -3,6 +3,7 @@ import axios from 'axios'
 import { config } from '../config/index.js'
 import { ApiError } from '../types/api.js'
 import type { PushResult } from '../types/domain.js'
+import type { FeishuView } from '../utils/serviceStatus.js'
 
 interface FeishuResponse {
   code?: number
@@ -17,19 +18,20 @@ export interface FeishuDocument {
   executionId: string
 }
 
-function signedWebhook(): string {
-  const raw = config.feishu.webhookUrl
+export function computeFeishuSign(timestamp: string, secret: string): string {
+  const stringToSign = `${timestamp}\n${secret}`
+  return createHmac('sha256', stringToSign).update('').digest('base64')
+}
+
+function signedWebhook(credentials: FeishuView): string {
+  const raw = credentials.webhookUrl
   if (!raw) throw new ApiError(503, '飞书 Webhook 未配置')
   try {
     const url = new URL(raw)
-    if (!config.feishu.webhookSecret) return url.toString()
+    if (!credentials.webhookSecret) return url.toString()
     const timestamp = String(Math.floor(Date.now() / 1000))
-    const stringToSign = `${timestamp}\n${config.feishu.webhookSecret}`
-    const sign = createHmac('sha256', stringToSign)
-      .update('')
-      .digest('base64')
     url.searchParams.set('timestamp', timestamp)
-    url.searchParams.set('sign', sign)
+    url.searchParams.set('sign', computeFeishuSign(timestamp, credentials.webhookSecret))
     return url.toString()
   } catch {
     throw new ApiError(500, '飞书 Webhook URL 格式无效')
@@ -53,10 +55,10 @@ function buildDocumentPayload(document: FeishuDocument, content: string): Record
   }
 }
 
-async function postFeishu(payload: Record<string, unknown>): Promise<PushResult> {
-  const target = config.feishu.botName || '飞书群机器人'
+async function postFeishu(payload: Record<string, unknown>, credentials: FeishuView): Promise<PushResult> {
+  const target = credentials.botName || '飞书群机器人'
   try {
-    const response = await axios.post<FeishuResponse>(signedWebhook(), payload, {
+    const response = await axios.post<FeishuResponse>(signedWebhook(credentials), payload, {
       timeout: config.feishu.timeoutMs,
       headers: { 'Content-Type': 'application/json' },
     })
@@ -125,12 +127,16 @@ export function validateMessage(content: string): string {
   return text
 }
 
-export function sendTextMessage(content: string): Promise<PushResult> {
+export function sendTextMessage(content: string, credentials: FeishuView): Promise<PushResult> {
   const text = validateMessage(content)
-  return postFeishu({ msg_type: 'text', content: { text } })
+  return postFeishu({ msg_type: 'text', content: { text } }, credentials)
 }
 
-export function sendDocumentMessage(document: FeishuDocument, content: string): Promise<PushResult> {
+export function sendDocumentMessage(
+  document: FeishuDocument,
+  content: string,
+  credentials: FeishuView,
+): Promise<PushResult> {
   const text = validateMessage(content)
-  return postFeishu(buildDocumentPayload(document, text))
+  return postFeishu(buildDocumentPayload(document, text), credentials)
 }

@@ -4,11 +4,17 @@ import type { ApiResponse } from '@/types/api'
 const http = axios.create({
   baseURL: '/api',
   timeout: 30_000,
+  withCredentials: true,
 })
 
 http.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiResponse<unknown>>) => {
+    const url = error.config?.url ?? ''
+    if (error.response?.status === 401 && !url.startsWith('/auth/')) {
+      window.dispatchEvent(new CustomEvent('auth:unauthorized'))
+      return Promise.reject(new Error('登录状态已失效，请重新登录'))
+    }
     if (error.response?.data?.message) {
       return Promise.reject(new Error(error.response.data.message))
     }

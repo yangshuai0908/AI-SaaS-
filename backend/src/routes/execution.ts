@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { getExecution, listExecutions } from '../storage/executionStore.js'
 import { ApiError } from '../types/api.js'
 import { asyncRoute } from '../utils/asyncRoute.js'
+import { currentUserId } from '../utils/authContext.js'
 import { sendOk } from '../utils/response.js'
 
 const router = Router()
@@ -9,9 +10,10 @@ const router = Router()
 router.get(
   '/',
   asyncRoute(async (req, res) => {
+    const userId = currentUserId(req)
     const status = typeof req.query.status === 'string' ? req.query.status : ''
     const keyword = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : ''
-    let executions = await listExecutions()
+    let executions = await listExecutions(userId)
     if (status) executions = executions.filter((execution) => execution.status === status)
     if (keyword) {
       executions = executions.filter((execution) =>
@@ -27,7 +29,7 @@ router.get(
 router.get(
   '/:id',
   asyncRoute(async (req, res) => {
-    const execution = await getExecution(req.params.id)
+    const execution = await getExecution(currentUserId(req), req.params.id)
     if (!execution) throw new ApiError(404, '执行记录不存在')
     sendOk(res, execution)
   }),

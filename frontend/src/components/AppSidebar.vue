@@ -15,7 +15,7 @@ const items = [
   { key: 'workflows', label: '工作流管理' },
   { key: 'document', label: 'AI 文档生成' },
   { key: 'executions', label: '执行记录' },
-  { key: 'settings', label: '系统设置' },
+  { key: 'settings', label: '账号与设置' },
 ]
 
 function onMenuClick(info: { key: string | number }): void {

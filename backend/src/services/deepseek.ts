@@ -2,6 +2,7 @@ import axios from 'axios'
 import { config } from '../config/index.js'
 import { ApiError } from '../types/api.js'
 import type { DocumentInput } from '../types/domain.js'
+import type { DeepseekView } from '../utils/serviceStatus.js'
 
 interface StreamChoice {
   delta?: { content?: string }
@@ -32,17 +33,21 @@ export function buildPrompt(input: DocumentInput): string {
   ].join('\n')
 }
 
-export async function* streamDeepSeek(input: DocumentInput, signal: AbortSignal): AsyncGenerator<string> {
-  if (!config.deepseek.apiKey) {
+export async function* streamDeepSeek(
+  input: DocumentInput,
+  signal: AbortSignal,
+  credentials: DeepseekView,
+): AsyncGenerator<string> {
+  if (!credentials.apiKey) {
     throw new ApiError(503, 'DeepSeek 未配置 API Key')
   }
 
   let response: import('axios').AxiosResponse
   try {
     response = await axios.post(
-      `${config.deepseek.baseUrl.replace(/\/$/, '')}/chat/completions`,
+      `${credentials.baseUrl.replace(/\/$/, '')}/chat/completions`,
       {
-        model: config.deepseek.model,
+        model: credentials.model,
         stream: true,
         temperature: 0.7,
         messages: [
@@ -52,7 +57,7 @@ export async function* streamDeepSeek(input: DocumentInput, signal: AbortSignal)
       },
       {
         headers: {
-          Authorization: `Bearer ${config.deepseek.apiKey}`,
+          Authorization: `Bearer ${credentials.apiKey}`,
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
         },

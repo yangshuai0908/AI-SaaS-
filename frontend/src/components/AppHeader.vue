@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 defineProps<{ title: string }>()
 const emit = defineEmits<{ 'toggle-menu': [] }>()
 
+const router = useRouter()
 const appStore = useAppStore()
+const auth = useAuthStore()
 const refreshing = ref(false)
+const accountLoading = ref(false)
 
 const healthColor = computed(() => {
   if (appStore.health === 'online') return 'success'
@@ -26,6 +31,22 @@ async function refresh(): Promise<void> {
     await appStore.refreshStatus()
   } finally {
     refreshing.value = false
+  }
+}
+
+async function onAccountClick(key: string): Promise<void> {
+  if (key === 'settings') {
+    await router.push({ name: 'settings' })
+    return
+  }
+  if (key === 'logout') {
+    accountLoading.value = true
+    try {
+      await auth.signOut()
+      await router.replace({ name: 'login' })
+    } finally {
+      accountLoading.value = false
+    }
   }
 }
 </script>
@@ -51,6 +72,17 @@ async function refresh(): Promise<void> {
       </div>
       <a-tag :color="healthColor">{{ healthLabel }}</a-tag>
       <a-button size="small" :loading="refreshing" @click="refresh">刷新</a-button>
+      <a-dropdown>
+        <a-button size="small" :loading="accountLoading">
+          {{ auth.user?.email ?? '账号' }} ▾
+        </a-button>
+        <template #overlay>
+          <a-menu @click="onAccountClick($event.key as string)">
+            <a-menu-item key="settings">账号与设置</a-menu-item>
+            <a-menu-item key="logout">退出登录</a-menu-item>
+          </a-menu>
+        </template>
+      </a-dropdown>
     </div>
   </header>
 </template>

@@ -23,7 +23,6 @@ export interface SettingsStatus {
 }
 
 export interface CredentialInput {
-  token?: string
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   deepseekModel?: string

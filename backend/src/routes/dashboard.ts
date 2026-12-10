@@ -1,8 +1,12 @@
 import { Router } from 'express'
+import { log } from '../services/logger.js'
+import { getEffectiveCredentials } from '../services/userCredentials.js'
 import { listExecutions } from '../storage/executionStore.js'
 import { listWorkflows } from '../storage/workflowStore.js'
 import type { Execution } from '../types/domain.js'
 import { ApiError } from '../types/api.js'
+import { asyncRoute } from '../utils/asyncRoute.js'
+import { currentUserId } from '../utils/authContext.js'
 import { sendOk } from '../utils/response.js'
 import { deepseekStatus, feishuStatus } from '../utils/serviceStatus.js'
 
@@ -25,33 +29,42 @@ function buildTrend(executions: Execution[]): { date: string; total: number; suc
   return days
 }
 
-router.get('/overview', async (_req, res, next) => {
-  try {
-    const [workflows, executions] = await Promise.all([listWorkflows(), listExecutions()])
-    const finished = executions.filter((execution) => execution.finishedAt !== null)
-    const succeeded = finished.filter((execution) => execution.status === 'success')
-    const typeCounts = new Map<string, number>()
-    for (const execution of executions) {
-      const type = execution.input.docType || '其他'
-      typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1)
-    }
+router.get(
+  '/overview',
+  asyncRoute(async (req, res) => {
+    const userId = currentUserId(req)
+    try {
+      const [workflows, executions] = await Promise.all([listWorkflows(userId), listExecutions(userId)])
+      const finished = executions.filter((execution) => execution.finishedAt !== null)
+      const succeeded = finished.filter((execution) => execution.status === 'success')
+      const typeCounts = new Map<string, number>()
+      for (const execution of executions) {
+        const type = execution.input.docType || '其他'
+        typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1)
+      }
+      const credentials = getEffectiveCredentials(userId)
 
-    sendOk(res, {
-      workflowCount: workflows.length,
-      enabledWorkflowCount: workflows.filter((workflow) => workflow.enabled).length,
-      executionCount: executions.length,
-      successRate: finished.length === 0 ? 0 : Math.round((succeeded.length / finished.length) * 1000) / 10,
-      recentExecutions: executions.slice(0, 5),
-      trend: buildTrend(executions),
-      typeDistribution: Array.from(typeCounts, ([name, value]) => ({ name, value })),
-      services: { deepseek: deepseekStatus(), feishu: feishuStatus() },
-      isDemoData: false,
-      generatedAt: new Date().toISOString(),
-    })
-  } catch (error) {
-    console.error('[dashboard] read failed:', error instanceof Error ? error.message : 'unknown error')
-    next(new ApiError(500, '读取仪表盘数据失败'))
-  }
-})
+      sendOk(res, {
+        workflowCount: workflows.length,
+        enabledWorkflowCount: workflows.filter((workflow) => workflow.enabled).length,
+        executionCount: executions.length,
+        successRate: finished.length === 0 ? 0 : Math.round((succeeded.length / finished.length) * 1000) / 10,
+        recentExecutions: executions.slice(0, 5),
+        trend: buildTrend(executions),
+        typeDistribution: Array.from(typeCounts, ([name, value]) => ({ name, value })),
+        services: { deepseek: deepseekStatus(credentials), feishu: feishuStatus(credentials) },
+        isDemoData: false,
+        generatedAt: new Date().toISOString(),
+      })
+    } catch (error) {
+      log('error', 'dashboard_read_failed', {
+        requestId: req.requestId,
+        userId,
+        message: error instanceof Error ? error.message : 'unknown error',
+      })
+      throw new ApiError(500, '读取仪表盘数据失败')
+    }
+  }),
+)
 
 export default router

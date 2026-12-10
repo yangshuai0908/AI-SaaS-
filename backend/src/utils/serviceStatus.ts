@@ -1,22 +1,31 @@
-import { config } from '../config/index.js'
 import type { ConfigStatus } from '../types/domain.js'
 
-export function deepseekStatus(): ConfigStatus {
+export interface DeepseekView {
+  apiKey: string
+  baseUrl: string
+  model: string
+}
+
+export interface FeishuView {
+  webhookUrl: string
+  webhookSecret: string
+  botName: string
+}
+
+export function deepseekStatus(value: DeepseekView): ConfigStatus {
   return {
-    configured: Boolean(config.deepseek.apiKey),
+    configured: Boolean(value.apiKey),
     label: 'DeepSeek',
-    detail: config.deepseek.apiKey
-      ? `模型 ${config.deepseek.model} · API Key 已配置`
-      : '未配置 DEEPSEEK_API_KEY',
+    detail: value.apiKey ? `模型 ${value.model} · API Key 已配置` : '未配置 DEEPSEEK_API_KEY',
   }
 }
 
-export function feishuStatus(): ConfigStatus {
+export function feishuStatus(value: FeishuView): ConfigStatus {
   return {
-    configured: Boolean(config.feishu.webhookUrl),
-    label: config.feishu.botName,
-    detail: config.feishu.webhookUrl
-      ? `群机器人 Webhook 已配置 · 签名${config.feishu.webhookSecret ? '已启用' : '未启用'}`
+    configured: Boolean(value.webhookUrl),
+    label: value.botName,
+    detail: value.webhookUrl
+      ? `群机器人 Webhook 已配置 · 签名${value.webhookSecret ? '已启用' : '未启用'}`
       : '未配置 FEISHU_WEBHOOK_URL',
   }
 }

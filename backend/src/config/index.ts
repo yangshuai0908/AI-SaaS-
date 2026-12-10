@@ -35,7 +35,6 @@ export interface AppConfig {
   port: number
   clientOrigins: string[]
   requestBodyLimit: string
-  adminSetupToken: string
   deepseek: DeepseekConfig
   feishu: FeishuConfig
   isProduction: boolean
@@ -45,7 +44,6 @@ export const config: AppConfig = {
   port: numberFromEnv('PORT', 3001),
   clientOrigins: listFromEnv('CLIENT_ORIGINS', ['http://localhost:5173', 'http://localhost:4173']),
   requestBodyLimit: '1mb',
-  adminSetupToken: process.env.ADMIN_SETUP_TOKEN?.trim() ?? '',
   deepseek: {
     apiKey: process.env.DEEPSEEK_API_KEY?.trim() ?? '',
     baseUrl: process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com/v1',
